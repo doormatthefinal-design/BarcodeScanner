@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PHP Store - Bottom Button Layout</title>
+    <script src="https://unpkg.com/html5-qrcode"></script>
+    <style>
+        :root { --accent: #00ff88; --dark: #0a0a0a; --panel: #161616; --blue: #007bff; --success: #2ecc71; --danger: #ff4757; }
+        body { font-family: 'Inter', sans-serif; background: var(--dark); color: white; margin: 0; height: 100vh; display: flex; overflow: hidden; }
+        
+        /* Layout */
+        .scanner-side { flex: 1.3; position: relative; background: #000; border-right: 2px solid #222; }
+        .ui-side { flex: 0.7; display: flex; flex-direction: column; background: var(--panel); min-width: 380px; }
+        #reader { width: 100% !important; height: 100% !important; border: none !important; }
+
+        /* Top Action Section */
+        .top-action-zone { padding: 25px; background: #111; border-bottom: 2px solid #222; display: flex; flex-direction: column; gap: 15px; }
+        .total-display-container { text-align: center; }
+        .total-amount { font-size: 3.5rem; font-weight: 800; color: var(--accent); margin: 0; line-height: 1; }
+        
+        /* Control Buttons below Total */
+        .control-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+        .btn { padding: 16px; border-radius: 12px; border: none; font-weight: bold; cursor: pointer; transition: 0.15s; font-size: 14px; }
+        .btn-full { grid-column: span 2; }
+        .btn-checkout { background: var(--success); color: white; font-size: 1.2rem; }
+        .btn-danger { background: var(--danger); color: white; }
+        .btn-manage { background: #333; color: white; }
+        .btn:active { transform: scale(0.97); filter: brightness(0.9); }
+
+        /* Cart List */
+        .cart-items { flex: 1; overflow-y: auto; padding: 15px; background: #0d0d0d; }
+        .item { 
+            display: flex; justify-content: space-between; padding: 15px; 
+            border-bottom: 1px solid #222; cursor: pointer; border-radius: 10px; margin-bottom: 5px;
+        }
+        .item.selected { background: rgba(255, 71, 87, 0.15); border: 1px solid var(--danger); }
+
+        /* Inventory Panel */
+        #inv-panel { 
+            position: fixed; right: -450px; top: 0; width: 420px; height: 100%; 
+            background: #111; transition: 0.4s cubic-bezier(0.16, 1, 0.3, 1); z-index: 100; padding: 25px; 
+            box-sizing: border-box; border-left: 2px solid #333; overflow-y: auto;
+        }
+        #inv-panel.open { right: 0; }
+        input { width: 100%; padding: 14px; margin: 8px 0; border-radius: 8px; border: 1px solid #333; background: #000; color: white; box-sizing: border-box; }
+        .inv-card { background: #1a1a1a; padding: 12px; border-radius: 8px; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; cursor: pointer; }
+        .inv-card.selected { border: 1px solid var(--danger); background: rgba(255, 71, 87, 0.1); }
+    </style>
+</head>
+<body>
+
+<div class="scanner-side">
+    <div id="reader"></div>
+</div>
+
+<div class="ui-side">
+    <div class="top-action-zone">
+        <div class="total-display-container">
+            <div style="color:#666; font-size:12px; letter-spacing:1px; margin-bottom: 5px;">TOTAL PHP</div>
+            <div class="total-amount" id="total-display">₱0.00</div>
+        </div>
+
+        <div class="control-grid">
+            <button class="btn btn-full btn-checkout" onclick="completeCheckout()">CHECKOUT / DONE</button>
+            <button class="btn btn-danger" onclick="deleteSelectedCart()">DEL SELECTED</button>
+            <button class="btn btn-danger" style="background:#550000" onclick="clearCart()">RESET ALL</button>
+            <button class="btn btn-full btn-manage" onclick="toggleInv(true)">OPEN INVENTORY</button>
+        </div>
+    </div>
+
+    <div class="cart-items" id="cart-list">
+        </div>
+</div>
+
+<div id="inv-panel">
+    <h2 style="margin-top:0;">Inventory Database</h2>
+    <div style="display:flex; gap:5px;">
+        <input type="text" id="in-bc" placeholder="Barcode ID">
+        <button onclick="isCapture = true; alert('Scanner Ready')" style="background:var(--blue); color:white; border:none; border-radius:8px; padding:0 15px; cursor:pointer;">Scan</button>
+    </div>
+    <input type="text" id="in-nm" placeholder="Product Name">
+    <input type="number" id="in-pr" placeholder="Price (PHP)">
+    
+    <button class="btn btn-manage" style="background:var(--success); color:black; width:100%; margin-bottom:20px;" onclick="saveItem()">SAVE TO MEMORY</button>
+    
+    <div id="inv-list-area"></div>
+    
+    <div style="margin-top:20px; display:grid; grid-template-columns: 1fr 1fr; gap:10px;">
+        <button class="btn btn-danger" onclick="deleteSelectedInv()">PERMANENT DEL</button>
+        <button class="btn btn-danger" style="background:#550000" onclick="clearAllInv()">ERASE ALL</button>
+    </div>
+    <button class="btn btn-manage" style="width:100%; margin-top:10px;" onclick="toggleInv(false)">CLOSE</button>
+</div>
+
+<script>
+    let inventory = JSON.parse(localStorage.getItem('pos_inventory')) || {};
+    let cart = [];
+    let selectedCartIndices = new Set();
+    let selectedInvKeys = new Set();
+    let isCapture = false;
+    const php = new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' });
+
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    function beep(f, d) {
+        const o = audioCtx.createOscillator(); const g = audioCtx.createGain();
+        o.frequency.setValueAtTime(f, audioCtx.currentTime);
+        g.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + d);
+        o.connect(g); g.connect(audioCtx.destination); o.start(); o.stop(audioCtx.currentTime + d);
+    }
+
+    function onScan(code) {
+        if (isCapture) {
+            document.getElementById('in-bc').value = code;
+            beep(1000, 0.1); isCapture = false; return;
+        }
+        const prod = inventory[code];
+        if (prod) {
+            beep(1000, 0.1);
+            cart.push({ ...prod, code });
+            updateCartUI();
+            scanner.pause(); setTimeout(() => scanner.resume(), 1200);
+        }
+    }
+
+    function toggleCartSelection(index) {
+        if (selectedCartIndices.has(index)) selectedCartIndices.delete(index);
+        else selectedCartIndices.add(index);
+        updateCartUI();
+    }
+
+    function deleteSelectedCart() {
+        cart = cart.filter((_, i) => !selectedCartIndices.has(i));
+        selectedCartIndices.clear();
+        updateCartUI();
+    }
+
+    function clearCart() { cart = []; selectedCartIndices.clear(); updateCartUI(); }
+
+    function updateCartUI() {
+        const list = document.getElementById('cart-list');
+        list.innerHTML = "";
+        let total = 0;
+        cart.forEach((item, i) => {
+            total += item.price;
+            const isSelected = selectedCartIndices.has(i) ? "selected" : "";
+            list.innerHTML += `<div class="item ${isSelected}" onclick="toggleCartSelection(${i})">
+                <div><b>${item.name}</b><br><small style="color:#555">${item.code}</small></div>
+                <div style="color:var(--accent)">${php.format(item.price)}</div>
+            </div>`;
+        });
+        document.getElementById('total-display').innerText = php.format(total);
+    }
+
+    function saveItem() {
+        const bc = document.getElementById('in-bc').value;
+        const nm = document.getElementById('in-nm').value;
+        const pr = document.getElementById('in-pr').value;
+        if(bc && nm && pr) {
+            inventory[bc] = { name: nm, price: parseFloat(pr) };
+            localStorage.setItem('pos_inventory', JSON.stringify(inventory));
+            document.getElementById('in-bc').value = "";
+            document.getElementById('in-nm').value = "";
+            document.getElementById('in-pr').value = "";
+            renderInvList();
+        }
+    }
+
+    function deleteSelectedInv() {
+        if(selectedInvKeys.size === 0) return;
+        if(confirm(`Permanently delete ${selectedInvKeys.size} item(s)?`)) {
+            selectedInvKeys.forEach(k => delete inventory[k]);
+            localStorage.setItem('pos_inventory', JSON.stringify(inventory));
+            selectedInvKeys.clear();
+            renderInvList();
+        }
+    }
+
+    function clearAllInv() {
+        if(confirm("DANGER: This will PERMANENTLY erase your inventory.")) {
+            inventory = {}; localStorage.removeItem('pos_inventory'); renderInvList();
+        }
+    }
+
+    function renderInvList() {
+        const area = document.getElementById('inv-list-area');
+        area.innerHTML = Object.keys(inventory).map(k => {
+            const isSelected = selectedInvKeys.has(k) ? "selected" : "";
+            return `<div class="inv-card ${isSelected}" onclick="toggleInvSelection('${k}')">
+                <div><b>${inventory[k].name}</b><br><small style="color:#666">${k}</small></div>
+                <div>${php.format(inventory[k].price)}</div>
+            </div>`;
+        }).join('');
+    }
+
+    function toggleInvSelection(key) {
+        if (selectedInvKeys.has(key)) selectedInvKeys.delete(key);
+        else selectedInvKeys.add(key);
+        renderInvList();
+    }
+
+    function completeCheckout() {
+        if(cart.length === 0) return;
+        beep(1200, 0.1); setTimeout(() => beep(1500, 0.1), 100);
+        cart = []; updateCartUI();
+    }
+
+    function toggleInv(show) { document.getElementById('inv-panel').classList.toggle('open', show); if(show) renderInvList(); }
+
+    const scanner = new Html5QrcodeScanner("reader", { fps: 20, qrbox: { width: 300, height: 180 } });
+    scanner.render(onScan);
+</script>
+</body>
+</html>
